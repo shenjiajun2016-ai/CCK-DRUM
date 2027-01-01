@@ -77,11 +77,37 @@ namespace DrumConstants
         return std::clamp (1.0f + tail01 * (1.0f - ratio), 0.05f, 3.0f);
     }
 
-    // --- BODY peaking EQ (RBJ, ~250 Hz, Q = 1.0) ---
-    // gainDb = knob * 0.6, so +/-10 reads as +/-6 dB.
+    // --- BODY: the middle segment of the drum ---
+    // The three big knobs are head / body / tail processing. BODY
+    // must lift the kick's body up or shrink it down, not a subtle
+    // +/-6 dB EQ: it scales the BODY SEGMENT (after the onset
+    // transient, before the decay tail) directly. The segment is
+    // timed from the onset (see TransientShaper): the body window
+    // is ~15-120 ms after the hit. Mapping is asymmetric on
+    // purpose — +10 dB up (3.2x, the body clearly lifts and gets
+    // fat), -20 dB down (0.1x, the body clearly thins out).
     inline float bodyGainDb (float bodyKnob) noexcept
     {
-        return std::clamp (bodyKnob, -10.0f, 10.0f) * 0.6f;
+        const float k = std::clamp (bodyKnob, -10.0f, 10.0f);
+        return k >= 0.0f ? k * 1.0f : k * 2.0f; // +10 dB / -20 dB
+    }
+
+    inline float bodySegmentGain (float bodyKnob) noexcept
+    {
+        return dbToGain (bodyGainDb (bodyKnob));
+    }
+
+    // Body-segment weight vs time since the onset (seconds):
+    // 0 before 8 ms (the head), ramps up 8-15 ms, 1 through
+    // 120 ms, ramps down 120-180 ms, 0 after (the tail).
+    // Linear ramps are click-free at these lengths.
+    inline float bodySegmentWeight (float tSeconds) noexcept
+    {
+        if (tSeconds < 0.008f) return 0.0f;
+        if (tSeconds < 0.015f) return (tSeconds - 0.008f) / 0.007f;
+        if (tSeconds < 0.120f) return 1.0f;
+        if (tSeconds < 0.180f) return 1.0f - (tSeconds - 0.120f) / 0.060f;
+        return 0.0f;
     }
 
     struct BiquadCoeffs { float b0, b1, b2, a1, a2; };
@@ -113,6 +139,19 @@ namespace DrumConstants
             coeffs = peakingCoeffs (freqHz, q, gainDb, sampleRate);
         }
 
+        void setHighpass (float freqHz, float q, float sampleRate) noexcept
+        {
+            const float w0 = 6.2831855f * freqHz / sampleRate;
+            const float alpha = std::sin (w0) / (2.0f * q);
+            const float cosW = std::cos (w0);
+            const float a0 = 1.0f + alpha;
+            coeffs.b0 = ((1.0f + cosW) * 0.5f) / a0;
+            coeffs.b1 = (-(1.0f + cosW)) / a0;
+            coeffs.b2 = ((1.0f + cosW) * 0.5f) / a0;
+            coeffs.a1 = (-2.0f * cosW) / a0;
+            coeffs.a2 = (1.0f - alpha) / a0;
+        }
+
         float process (float x) noexcept
         {
             const float y = coeffs.b0 * x + coeffs.b1 * x1 + coeffs.b2 * x2
@@ -130,12 +169,23 @@ namespace DrumConstants
     // Transients, which acts above 100 Hz), then a fast envelope
     // (~1 ms) and a slow envelope (~100 ms). The audio itself is
     // never filtered by the detector — only the gain is modulated.
+    // The three knobs split the hit into head / body / tail:
+    // ATTACK and TAIL are ratio-based (onset vs decay, as before);
+    // BODY is timed from the ONSET — a rising edge of
+    // ratio > 2.0 (re-armed only after a 200 ms refractory, so a
+    // decaying kick cannot retrigger its own body window) starts
+    // a segment clock, and BODY scales the body window (~15-120 ms
+    // after the hit). Very fast repeated hits (< 200 ms apart)
+    // share the first hit's body window; ATTACK/TAIL still work
+    // per hit because they are ratio-based, not timed.
     struct TransientShaper
     {
         float hpLp = 0.0f;    // detector high-pass state
         float envFast = 0.0f, envSlow = 0.0f;
         Biquad bodyEq;
         float lastBodyDb = 0.0f;
+        float timeSinceOnset = 1e9f; // segment clock (seconds)
+        bool ratioWasAbove = false;  // onset rising-edge state
         bool prepared = false;
 
         void prepare (double sampleRate) noexcept
@@ -150,6 +200,8 @@ namespace DrumConstants
             hpLp = envFast = envSlow = 0.0f;
             bodyEq.reset();
             lastBodyDb = 0.0f;
+            timeSinceOnset = 1e9f;
+            ratioWasAbove = false;
         }
 
         // attack01 / tail01 in [-1, +1] (knob / 10), bodyKnob -10..+10.
@@ -165,10 +217,30 @@ namespace DrumConstants
             envSlow = envelopeFollowerStep (envSlow, det, onePoleAlphaTau (0.100f, sampleRate));
 
             const float ratio = envFast / (envSlow + 1e-6f);
+
+            // Onset detection: rising edge of ratio > 2.0, re-armed
+            // only 200 ms after the previous onset, so the decay's
+            // own envelope ripple cannot restart the body window.
+            const bool above = (ratio > 2.0f && envFast > 0.01f);
+            if (above && ! ratioWasAbove && timeSinceOnset > 0.200f)
+                timeSinceOnset = 0.0f;
+            ratioWasAbove = above;
+            timeSinceOnset += 1.0f / sampleRate;
+
             float y = x * attackGain (attack01, ratio) * tailGain (tail01, ratio);
 
-            // BODY: 250 Hz peaking EQ, gain follows the knob.
-            const float gdb = bodyGainDb (bodyKnob);
+            // BODY: scale the body segment directly (the head, the
+            // first ~8 ms, is untouched; the tail fades out after
+            // ~120 ms). Weight 0 -> gain 1 (no change), weight 1 ->
+            // the full segment gain.
+            const float w = bodySegmentWeight (timeSinceOnset);
+            if (w > 0.0f)
+                y *= 1.0f + w * (bodySegmentGain (bodyKnob) - 1.0f);
+
+            // BODY presence: a little 250 Hz peaking EQ stays
+            // (±3 dB) for low-mid presence, but the segment gain
+            // above does the heavy lifting now.
+            const float gdb = std::clamp (bodyKnob, -10.0f, 10.0f) * 0.3f;
             if (gdb != lastBodyDb)
             {
                 bodyEq.setPeaking (250.0f, 1.0f, gdb, sampleRate);
@@ -180,12 +252,16 @@ namespace DrumConstants
 
     // --- DRIVE (Ableton Drum Buss style) ---
     // drive01 in [0, 1] (0-100%). Pre-gain pushes the signal into
-    // the shaper: 0 dB at 0%, +24 dB at 100%. The blend amount is the
-    // drive itself, so at 0% the stage is exactly the dry signal
+    // the shaper: 0 dB at 0%, +36 dB at 100%. The curve is steeper
+    // at the low end (25% already pushes ~+12.7 dB, where the old
+    // linear 24 dB range gave only +6 dB) — even light drive must
+    // add heavy colouration. The blend amount is steeper too (see
+    // driveBlend), so at 0% the stage is exactly the dry signal
     // (pre-gain 1, blend 0) and at 100% it is fully shaped.
     inline float drivePreGainDb (float drive01) noexcept
     {
-        return std::clamp (drive01, 0.0f, 1.0f) * 24.0f;
+        const float d = std::clamp (drive01, 0.0f, 1.0f);
+        return 36.0f * std::pow (d, 0.75f);
     }
 
     inline float drivePreGain (float drive01) noexcept
@@ -193,26 +269,43 @@ namespace DrumConstants
         return dbToGain (drivePreGainDb (drive01));
     }
 
+    // Blend into the shaped signal: steeper than linear at the low
+    // end, so 25% drive is already ~44% shaped (was 25%).
+    inline float driveBlend (float drive01) noexcept
+    {
+        const float d = std::clamp (drive01, 0.0f, 1.0f);
+        return 1.0f - (1.0f - d) * (1.0f - d);
+    }
+
     enum class SatType { Soft = 0, Medium = 1, Hard = 2 };
 
+    // All three curves carry a small even-harmonic term
+    // (+0.2 * s^2): the transfer is asymmetric, so the spectrum
+    // grows 2nd-harmonic content and the sound gets fat, not just
+    // clipped. The DC the asymmetry creates is removed by the
+    // DC blocker in DriveStage (shaped path only, so drive 0%
+    // stays bit-identical to dry).
     // SOFT — waveshaping (tanh): gentle, slope 1 at 0, saturates at +-1.
     inline float shapeSoft (float u) noexcept
     {
-        return std::tanh (u);
+        const float s = std::tanh (u);
+        return s + 0.2f * s * s;
     }
 
     // MEDIUM — limiting-style: u / (1 + |u|), slope 1 at 0, harder
     // than tanh in the mids, asymptotes at +-1.
     inline float shapeMedium (float u) noexcept
     {
-        return u / (1.0f + std::abs (u));
+        const float s = u / (1.0f + std::abs (u));
+        return s + 0.2f * s * s;
     }
 
     // HARD — clipping: hard-clamps at +-1 (bass boost is added in
     // the stage, as a lowpassed blend — see DriveStage).
     inline float shapeHard (float u) noexcept
     {
-        return std::clamp (u, -1.0f, 1.0f);
+        const float s = std::clamp (u, -1.0f, 1.0f);
+        return s + 0.2f * s * s;
     }
 
     inline float shapeByType (SatType type, float u) noexcept
@@ -241,6 +334,7 @@ namespace DrumConstants
         float rmsIn = 0.0f, rmsOut = 0.0f; // ~100 ms followers
         float makeup = 1.0f;               // smoothed compensation gain
         float bassLp = 0.0f;               // HARD bass-boost lowpass state
+        float dcLp = 0.0f;                 // DC-blocker lowpass state (shaped path)
         bool initialised = false;          // first-sample RMS seeding
 
         void reset() noexcept
@@ -248,6 +342,7 @@ namespace DrumConstants
             rmsIn = rmsOut = 0.0f;
             makeup = 1.0f;
             bassLp = 0.0f;
+            dcLp = 0.0f;
             initialised = false;
         }
 
@@ -261,6 +356,17 @@ namespace DrumConstants
 
             float shaped = shapeByType (type, u);
 
+            // DC blocker on the shaped path only: the asymmetric
+            // curves create a DC offset (the even-harmonic term is
+            // always positive); a one-pole high-pass at ~15 Hz
+            // removes it without touching the harmonics. Drive 0%
+            // never reaches this path (blend 0), so it stays dry.
+            {
+                const float aDc = onePoleAlphaFc (15.0f, sampleRate);
+                dcLp = envelopeFollowerStep (dcLp, shaped, aDc);
+                shaped -= dcLp;
+            }
+
             // HARD bass boost: blend in a lowpassed copy of the
             // clipped signal (+~6 dB of low end, Drum Buss style).
             if (type == SatType::Hard)
@@ -270,7 +376,10 @@ namespace DrumConstants
             }
 
             // Blend: 0% drive = pure dry, 100% = fully shaped.
-            const float blended = u * (1.0f - d) + shaped * d;
+            // The blend curve is steeper than linear (driveBlend),
+            // so light drive already sounds saturated.
+            const float blend = driveBlend (d);
+            const float blended = u * (1.0f - blend) + shaped * blend;
 
             // RMS followers (~30 ms) on the way in and out, then a
             // smoothed makeup gain to hold loudness. 30 ms (not
@@ -351,6 +460,88 @@ namespace DrumConstants
         }
 
         float getGrDb() const noexcept { return gainToDb (grGain); }
+    };
+
+    // --- iPHONE psychoacoustic bass (user request, 2027-01-01) ---
+    // iPhone speakers cannot reproduce below ~150 Hz, so a kick's
+    // 55 Hz fundamental is inaudible on a phone. This stage
+    // synthesises the 2nd + 3rd harmonics of the <120 Hz low band
+    // and adds them in the ~150-800 Hz band, where a phone speaker
+    // CAN reproduce them — the ear then hears the kick's pitch
+    // (missing-fundamental effect). The harmonics are generated
+    // from the low band's own amplitude (peak follower), so the
+    // fundamental cancels exactly for a sine at any level and the
+    // 55 Hz fundamental is never boosted — a plain low EQ boost
+    // would be useless on a phone.
+    // 2nd harmonic: low^2 minus its mean (DC-free by construction:
+    // for a sine, low^2 - A^2/2 = -A^2 cos2t / 2).
+    // 3rd harmonic: 2*low^3/p2 - 1.5*low, where p2 is the squared
+    // peak amplitude — for a sine this is pure 3rd at any level
+    // (the fundamental cancels exactly:
+    // 2*A^3(3sin-sin3)/4/A^2 - 1.5A sin = -A sin3/2).
+    inline float iphoneHarmonic2 (float low, float peak) noexcept
+    {
+        // No guard constant here: at silence (low = peak = 0) this
+        // must be exactly 0, and 0.5*peak^2 needs no protection
+        // (there is no division).
+        return low * low - 0.5f * peak * peak;
+    }
+
+    inline float iphoneHarmonic3 (float low, float peak) noexcept
+    {
+        const float p2 = peak * peak + 1e-6f;
+        return 2.0f * low * low * low / p2 - 1.5f * low;
+    }
+
+    struct IphoneStage
+    {
+        float lp120 = 0.0f;   // low-band lowpass state (< 120 Hz)
+        float peak = 0.0f;    // peak follower of the low band (50 ms release)
+        Biquad hp;            // 2nd-order high-pass ~150 Hz (bandpass low end)
+        float lp800 = 0.0f;   // 1-pole low-pass state (bandpass high end)
+        bool prepared = false;
+
+        void prepare (double sampleRate) noexcept
+        {
+            hp.setHighpass (150.0f, 0.707f, (float) sampleRate);
+            prepared = true;
+        }
+
+        void reset() noexcept
+        {
+            lp120 = peak = lp800 = 0.0f;
+            hp.reset();
+        }
+
+        // iphone01 in [0, 1] (0-100%). At 0 the output is exactly
+        // the input (the stage is inaudible); at 1 the harmonics
+        // are mixed in at full level.
+        float process (float x, float iphone01, float sampleRate) noexcept
+        {
+            // Low band (< 120 Hz).
+            const float aLp = onePoleAlphaFc (120.0f, sampleRate);
+            lp120 = envelopeFollowerStep (lp120, x, aLp);
+            const float low = lp120;
+
+            // Peak follower of the low band (instant attack, ~50 ms
+            // release so it tracks a decaying kick). Instant attack
+            // also keeps the 3rd-harmonic division stable at the
+            // onset: peak is never far below the current level.
+            const float decay = std::exp (-1.0f / (0.050f * sampleRate));
+            peak = std::max (std::abs (low), peak * decay);
+
+            float h = 0.9f * iphoneHarmonic2 (low, peak)
+                    + 0.6f * iphoneHarmonic3 (low, peak);
+
+            // Bandpass ~150-800 Hz: keeps 110/165 Hz, drops any
+            // residual fundamental and the top end.
+            h = hp.process (h);
+            const float a800 = onePoleAlphaFc (800.0f, sampleRate);
+            lp800 = envelopeFollowerStep (lp800, h, a800);
+            h = lp800;
+
+            return x + std::clamp (iphone01, 0.0f, 1.0f) * 2.0f * h;
+        }
     };
 
     // --- Knob value formatting (bipolar plain numbers, no units) ---
