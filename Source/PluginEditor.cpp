@@ -6,9 +6,12 @@ using namespace DrumConstants;
 
 //==============================================================================
 // v1 palette — aurora (user locked option 10, 2027-01-01).
-// Dark background with green / cyan / violet / pink aurora ribbons,
-// glowing gradient waveform (green -> cyan -> violet), coloured
-// knobs: ATTACK cyan, BODY amber, TAIL magenta.
+// BRIGHT saturated aurora washes (green / cyan / violet / pink /
+// teal / fuchsia, centre alpha 0.6-0.9) over a near-black base —
+// the aurora is the whole look and must stay visible on a real
+// monitor; v1's ~16% alpha ribbons were invisible. Glowing
+// gradient waveform (green -> cyan -> violet), coloured knobs:
+// ATTACK cyan, BODY amber, TAIL magenta.
 static const juce::Colour kBgTop       (0xff05070d);
 static const juce::Colour kBgBottom    (0xff0a0f1e);
 static const juce::Colour kFrame       (0xff35c8b8); // teal frame
@@ -59,19 +62,23 @@ public:
         const auto centre = bounds.getCentre();
         const juce::Colour accent = slider.findColour (juce::Slider::rotarySliderFillColourId);
 
-        // Arc track (dim) + filled arc (accent) + end dots.
+        // Arc track (dim) + glow + filled arc (accent) + end dots.
         juce::Path arc;
         arc.addCentredArc (centre.x, centre.y, radius, radius, 0.0f,
                            rotaryStartAngle, rotaryEndAngle, true);
-        g.setColour (accent.withAlpha (0.22f));
+        g.setColour (accent.withAlpha (0.30f));
         g.strokePath (arc, juce::PathStrokeType (4.0f));
         const float angle = rotaryStartAngle
                           + sliderPosProportional * (rotaryEndAngle - rotaryStartAngle);
         juce::Path filled;
         filled.addCentredArc (centre.x, centre.y, radius, radius, 0.0f,
                               rotaryStartAngle, angle, true);
+        // Glow pass (wide, faint) under the bright core pass, so the
+        // arc reads as a neon ring like the reference image.
+        g.setColour (accent.withAlpha (0.30f));
+        g.strokePath (filled, juce::PathStrokeType (9.0f));
         g.setColour (accent);
-        g.strokePath (filled, juce::PathStrokeType (4.0f));
+        g.strokePath (filled, juce::PathStrokeType (5.0f));
         auto dot = [&] (float a)
         {
             const float dx = centre.x + std::sin (a) * radius;
@@ -82,12 +89,21 @@ public:
         dot (rotaryStartAngle);
         dot (rotaryEndAngle);
 
-        // Knob body: dark disc, thin bright rim, indicator line.
+        // Knob body: dark disc with a vertical sheen (glossy cap,
+        // like the reference), bright rim, indicator line.
         const float kr = radius - 10.0f;
-        g.setColour (juce::Colour (0xff101623));
+        juce::ColourGradient bodyGrad (juce::Colour (0xff232f42),
+                                       centre.x, centre.y - kr,
+                                       juce::Colour (0xff0a0e18),
+                                       centre.x, centre.y + kr, false);
+        g.setGradientFill (bodyGrad);
         g.fillEllipse (centre.x - kr, centre.y - kr, kr * 2.0f, kr * 2.0f);
-        g.setColour (accent.withAlpha (0.55f));
-        g.drawEllipse (centre.x - kr, centre.y - kr, kr * 2.0f, kr * 2.0f, 1.0f);
+        // Specular highlight, upper left of the cap.
+        g.setColour (juce::Colours::white.withAlpha (0.12f));
+        g.fillEllipse (centre.x - kr * 0.55f, centre.y - kr * 0.75f,
+                       kr * 0.7f, kr * 0.45f);
+        g.setColour (accent.withAlpha (0.85f));
+        g.drawEllipse (centre.x - kr, centre.y - kr, kr * 2.0f, kr * 2.0f, 1.5f);
         g.setColour (juce::Colours::white);
         g.drawLine (juce::Line<float> (centre, centre + juce::Point<float> (
             std::sin (angle) * (kr - 4.0f), -std::cos (angle) * (kr - 4.0f))), 2.0f);
@@ -559,8 +575,15 @@ void DrumProcessorEditor::rebuildBackground()
     g.setGradientFill (bgGrad);
     g.fillAll();
 
-    // Aurora ribbons (very low alpha so the controls stay readable):
-    // green top-left, cyan centre, violet top-right, pink bottom.
+    // Aurora ribbons — BRIGHT and saturated, like the locked
+    // reference (option 10): green top-left, cyan centre, violet
+    // top-right, pink bottom, with extra teal / fuchsia washes so
+    // colour reaches the window edges. v1 used ~16% alpha and the
+    // aurora was invisible on a real monitor; the aurora IS the
+    // look, so the gradients are drawn bold. Readability comes
+    // from the dark opaque controls sitting on top, not from
+    // dimming the aurora. Each band also gets a brighter core so
+    // it has a glowing heart.
     auto ribbon = [&] (juce::Point<float> centre, float radius, juce::Colour colour)
     {
         juce::ColourGradient ng (colour, centre,
@@ -571,10 +594,17 @@ void DrumProcessorEditor::rebuildBackground()
                        radius * 2.0f, radius * 2.0f);
     };
     const float w = (float) size.getWidth(), h = (float) size.getHeight();
-    ribbon ({ w * 0.18f, h * 0.12f }, w * 0.38f, juce::Colour (0x2a4a7a4a));
-    ribbon ({ w * 0.50f, h * 0.42f }, w * 0.34f, juce::Colour (0x2a1a6a8a));
-    ribbon ({ w * 0.82f, h * 0.16f }, w * 0.36f, juce::Colour (0x2a5a2a8a));
-    ribbon ({ w * 0.60f, h * 0.88f }, w * 0.30f, juce::Colour (0x2a8a2a5a));
+    ribbon ({ w * 0.20f, h * 0.08f }, w * 0.48f, juce::Colour (0xcc2eea7a)); // green, top-left
+    ribbon ({ w * 0.55f, h * 0.40f }, w * 0.42f, juce::Colour (0xcc22d3ee)); // cyan, centre
+    ribbon ({ w * 0.86f, h * 0.10f }, w * 0.44f, juce::Colour (0xcc8b5cf6)); // violet, top-right
+    ribbon ({ w * 0.55f, h * 0.94f }, w * 0.42f, juce::Colour (0xccec4899)); // pink, bottom
+    ribbon ({ w * 0.10f, h * 0.78f }, w * 0.34f, juce::Colour (0x9914b8a6)); // teal, bottom-left
+    ribbon ({ w * 0.80f, h * 0.62f }, w * 0.34f, juce::Colour (0x99c026d3)); // fuchsia, mid-right
+    // Bright cores.
+    ribbon ({ w * 0.20f, h * 0.08f }, w * 0.20f, juce::Colour (0xe62eea7a));
+    ribbon ({ w * 0.55f, h * 0.40f }, w * 0.18f, juce::Colour (0xe622d3ee));
+    ribbon ({ w * 0.86f, h * 0.10f }, w * 0.19f, juce::Colour (0xe68b5cf6));
+    ribbon ({ w * 0.55f, h * 0.94f }, w * 0.17f, juce::Colour (0xe6ec4899));
 
     // Thin teal frame + corner brackets, rounded 14 px.
     g.setColour (kFrame.withAlpha (0.35f));
@@ -792,7 +822,7 @@ void DrumProcessorEditor::drawWaveform (juce::Graphics& g, juce::Rectangle<int> 
         const bool isZero = (db == 0.0f);
         const bool major = isMajorDbGridline (db);
         g.setColour (isZero ? kClipRed.withAlpha (0.8f)
-                            : kGrid.withAlpha (major ? 0.6f : 0.25f));
+                            : kGrid.withAlpha (major ? 0.7f : 0.35f));
         g.drawLine (static_cast<float> (area.getX()), centreY - off,
                     static_cast<float> (area.getRight()), centreY - off, 1.0f);
         g.drawLine (static_cast<float> (area.getX()), centreY + off,
@@ -820,8 +850,8 @@ void DrumProcessorEditor::drawWaveform (juce::Graphics& g, juce::Rectangle<int> 
         };
         for (int pass = 0; pass < 2; ++pass)
         {
-            const float thickness = (pass == 0) ? 3.0f : 1.2f;
-            const float alpha = (pass == 0) ? 0.30f : 0.95f;
+            const float thickness = (pass == 0) ? 5.0f : 1.5f;
+            const float alpha = (pass == 0) ? 0.50f : 1.0f;
             for (int x = 0; x < widthPx; ++x)
             {
                 const size_t xi = static_cast<size_t> (x);
@@ -835,6 +865,12 @@ void DrumProcessorEditor::drawWaveform (juce::Graphics& g, juce::Rectangle<int> 
     }
 
     // Major grid labels + readout, drawn last.
+    // Anti-collision: labels must be at least 16 px apart
+    // vertically; a label that would land on top of the previous
+    // one is skipped (better one label fewer than two printed on
+    // top of each other — at 1x zoom -24 dB and -48 dB sit only
+    // ~4 px apart, which is what the v1 screenshot showed).
+    int lastLabelTop = -1000;
     for (int dbi = 0; dbi >= -48; dbi -= 3)
     {
         const float db = (float) dbi;
@@ -847,6 +883,9 @@ void DrumProcessorEditor::drawWaveform (juce::Graphics& g, juce::Rectangle<int> 
         const int labelY = static_cast<int> (std::clamp (centreY - off - 7.0f,
                                                          static_cast<float> (area.getY()),
                                                          static_cast<float> (area.getBottom() - 14)));
+        if (labelY - lastLabelTop < 16)
+            continue;
+        lastLabelTop = labelY;
         g.setColour ((isZero ? kClipRed : kTextMuted).withAlpha (0.75f));
         g.setFont (juce::FontOptions (10.0f, isZero ? juce::Font::bold : juce::Font::plain));
         g.drawText (juce::String (dbi) + " dB",
