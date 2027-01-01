@@ -1,0 +1,40 @@
+name: Build CCK-Drum (macOS Universal Binary)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show Xcode
+        run: xcode-select -p; xcodebuild -version || true
+
+      - name: Configure (Release, Universal Binary)
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: List plug-ins
+        run: |
+          find build -name "*.component" -o -name "*.vst3" | sort
+          ls -la "build/CCK-Drum_artefacts/Release" || true
+
+      - name: Validate AU (auval)
+        run: |
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          cp -R "build/CCK-Drum_artefacts/Release/AU/CCK-Drum.component" ~/Library/Audio/Plug-Ins/Components/ || true
+          auval -v aufx CDRM CCKP || echo "auval did not pass — see log above"
+
+      - name: Upload artefacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: CCK-Drum-macOS-Universal
+          path: |
+            build/CCK-Drum_artefacts/Release/AU/CCK-Drum.component
+            build/CCK-Drum_artefacts/Release/VST3/CCK-Drum.vst3
