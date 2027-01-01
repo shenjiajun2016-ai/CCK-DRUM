@@ -55,13 +55,22 @@ IN/OUT/CLIP GR meters, single BYPASS top-right, brand bottom centre.
 
 ## Colours (aurora)
 
-- Background: deep dark blue-purple gradient with aurora ribbons
-  (green / cyan / violet / pink), drawn as soft translucent bands.
+- Background: deep dark blue-purple gradient with BRIGHT
+  saturated aurora ribbons (green / cyan / violet / pink, plus
+  teal and fuchsia washes, centre alpha 0.6–0.9 with a brighter
+  core). The aurora must stay clearly visible on a real monitor
+  — v1's ~16% alpha ribbons were invisible, which is why the
+  installed plugin looked almost black. Readability comes from
+  the dark opaque controls on top, never from dimming the aurora.
 - Stars: ~140, white/pale-cyan, twinkling (0.2–0.6 Hz) and slowly
   drifting; an occasional meteor streaks across (~every 4 s).
-- Waveform: gradient green → cyan → violet along the amplitude;
-  a single mono-sum `(L+R)/2` waveform of the processed output
-  (no L/R split in v1).
+- Waveform: gradient green → cyan → violet along the amplitude,
+  drawn bright (5 px halo at 0.5 alpha + 1.5 px core at full
+  alpha) so it glows like the reference; a single mono-sum
+  `(L+R)/2` waveform of the processed output (no L/R split in
+  v1). dB labels are anti-collision spaced (min 16 px apart;
+  a label that would overlap the previous one is skipped —
+  at 1x zoom -24 dB and -48 dB sit only ~4 px apart).
 - Knobs: ATTACK cyan `#4DD0E1`, BODY amber `#FFB74D`, TAIL
   magenta `#E040FB`; DRIVE violet `#9B5CFF`; DRY/WET teal.
 - Text: white `#F2F5FA`, muted `#9AA7B8`. All English, no Chinese.
