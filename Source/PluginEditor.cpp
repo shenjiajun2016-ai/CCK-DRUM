@@ -26,6 +26,7 @@ static const juce::Colour kKnobTail    (0xffff5ce1); // magenta
 static const juce::Colour kKnobDrive   (0xff2ee6c8); // cyan
 static const juce::Colour kKnobDryWet  (0xffb45cff); // violet
 static const juce::Colour kKnobLevel   (0xff7fb4ff); // pale blue (INPUT/CLIP/OUTPUT)
+static const juce::Colour kKnobIphone  (0xff4ade80); // bright green (iPHONE bass)
 // Level meters: white below -6 dB, yellow -6..0 dB, red on clip.
 static const juce::Colour kMeterWhite  (0xfff2f2f2);
 static const juce::Colour kMeterYellow (0xffffd23f);
@@ -289,6 +290,8 @@ DrumProcessorEditor::DrumProcessorEditor (DrumProcessor& p)
     };
     setupSmallKnob (driveSlider, kKnobDrive);
     setupSmallKnob (dryWetSlider, kKnobDryWet);
+    // iPHONE: same 0..100 % small-knob setup (green accent).
+    setupSmallKnob (iphoneSlider, kKnobIphone);
 
     // --- INPUT / CLIP / OUTPUT small knobs (dB) ---
     auto setupLevelKnob = [this] (juce::Slider& s)
@@ -337,6 +340,7 @@ DrumProcessorEditor::DrumProcessorEditor (DrumProcessor& p)
     inputAttach   = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (apvts, "inputGain", inputSlider);
     clipAttach    = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (apvts, "clip", clipSlider);
     outputAttach  = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (apvts, "outputGain", outputSlider);
+    iphoneAttach  = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (apvts, "iphone", iphoneSlider);
     // NOTE: the textFromValueFunction assignments above survive the
     // attachments (set after the controls were built, and the
     // attachments do not replace them) — the value boxes keep the
@@ -358,6 +362,7 @@ DrumProcessorEditor::~DrumProcessorEditor()
     inputSlider.setLookAndFeel (nullptr);
     clipSlider.setLookAndFeel (nullptr);
     outputSlider.setLookAndFeel (nullptr);
+    iphoneSlider.setLookAndFeel (nullptr);
 }
 
 //==============================================================================
@@ -548,6 +553,11 @@ void DrumProcessorEditor::resized()
     satHardButton.setBounds (box.getX() + 387, box.getCentreY() - 20, 108, 40);
     driveSlider.setBounds (box.getX() + 516, box.getY() + 14, 88, 110);
     dryWetSlider.setBounds (box.getX() + 612, box.getY() + 14, 88, 110);
+
+    // iPHONE knob: the free strip between the SATURATION box
+    // (ends x 740) and the meters (start x 884), below the OUTPUT
+    // row — the user's red-circled spot.
+    iphoneSlider.setBounds (768, satArea.getY() + 12, 84, 100);
 
     // Bottom bar: brand button only, centred.
     brandButton.setBounds (bottomBarArea.withSizeKeepingCentre (240, 28));
@@ -752,6 +762,14 @@ void DrumProcessorEditor::paint (juce::Graphics& g)
     };
     smallKnobLabel (driveSlider, "DRIVE", kKnobDrive);
     smallKnobLabel (dryWetSlider, "DRY/WET", kKnobDryWet);
+    smallKnobLabel (iphoneSlider, "iPHONE", kKnobIphone);
+    // Small caption under the iPHONE knob: what it is for.
+    g.setColour (kTextMuted);
+    g.setFont (juce::FontOptions (9.0f));
+    g.drawText ("PHONE BASS",
+                juce::Rectangle<int> (iphoneSlider.getX(), iphoneSlider.getBottom() + 18,
+                                      iphoneSlider.getWidth(), 12),
+                juce::Justification::centred, true);
 
     // Waveform + meters.
     drawWaveform (g, waveDrawArea);
