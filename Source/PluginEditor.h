@@ -117,6 +117,13 @@ private:
     juce::Slider clipSlider;   // -12..0 dB
     juce::Slider outputSlider; // -60..+12 dB
 
+    // --- iPHONE psychoacoustic bass (small rotary, 0..100 %):
+    // bottom right, in the free strip between the SATURATION box
+    // and the meters, below the OUTPUT row (user's red circle):
+    // adds 2nd/3rd harmonics of the sub-bass so the kick is
+    // audible on phone speakers that cannot reproduce <150 Hz. ---
+    juce::Slider iphoneSlider; // 0..100 %
+
     // --- Bottom bar (36 px): brand button, centred, clickable ---
     juce::TextButton brandButton; // "CCK-DRUM" -> version + author popup
 
@@ -124,6 +131,7 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attackAttach, bodyAttach, tailAttach;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> driveAttach, dryWetAttach;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> inputAttach, clipAttach, outputAttach;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> iphoneAttach;
 
     // --- Layout areas (computed in resized()) ---
     juce::Rectangle<int> topBarArea, waveArea, waveDrawArea, midArea, satArea, meterArea, bottomBarArea;
