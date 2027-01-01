@@ -127,6 +127,25 @@ DrumProcessor::createParameterLayout()
         juce::ParameterID ("waveZoom", 1), "Waveform Zoom",
         juce::StringArray { "0.25x", "0.5x", "1x", "2x", "5x", "10x" }, 3)); // 2x
 
+    // --- iPHONE psychoacoustic bass (appended last, so old
+    // parameter indices never shift): adds 2nd/3rd harmonics of
+    // the <120 Hz low band in the ~150-800 Hz range, so a kick is
+    // audible on phone speakers that cannot reproduce sub-bass.
+    // 0% = off (bit-identical), 100% = full harmonics. ---
+    params.push_back (std::make_unique<juce::AudioParameterFloat> (
+        juce::ParameterID ("iphone", 1), "iPhone",
+        juce::NormalisableRange<float> (0.0f, 100.0f, 1.0f), 0.0f,
+        juce::AudioParameterFloatAttributes()
+            .withLabel (" %")
+            .withStringFromValueFunction ([] (float v, int)
+            {
+                return juce::String ((int) std::lround (v));
+            })
+            .withValueFromStringFunction ([] (const juce::String& s)
+            {
+                return s.getFloatValue();
+            })));
+
     return { params.begin(), params.end() };
 }
 
@@ -148,6 +167,10 @@ void DrumProcessor::prepareToPlay (double sampleRate, int /*samplesPerBlock*/)
     driveR.reset();
     limiterL.reset();
     limiterR.reset();
+    iphoneL.prepare (sampleRate);
+    iphoneR.prepare (sampleRate);
+    iphoneL.reset();
+    iphoneR.reset();
 }
 
 void DrumProcessor::releaseResources() {}
@@ -194,6 +217,7 @@ void DrumProcessor::processBlock (juce::AudioBuffer<float>& buffer,
     const float inGain   = dbToGain (readFloat ("inputGain", 0.0f));
     const float clipDb   = readFloat ("clip", 0.0f);
     const float outGain  = dbToGain (readFloat ("outputGain", 0.0f));
+    const float iphone01 = readFloat ("iphone", 0.0f) / 100.0f;
     const float fs = static_cast<float> (currentSampleRate);
 
     float inBlockPeak = 0.0f, outBlockPeak = 0.0f;
@@ -214,6 +238,13 @@ void DrumProcessor::processBlock (juce::AudioBuffer<float>& buffer,
         const float wetR = driveR.process (r, drive01, satType, fs);
         l = dryWetMix (l, wetL, wet01);
         r = dryWetMix (r, wetR, wet01);
+
+        // --- iPHONE psychoacoustic bass: 2nd/3rd harmonics of the
+        // sub-bass, so the kick is audible on phone speakers.
+        // 0% = exactly the input (inaudible). Runs before the
+        // limiter so the added harmonics are limited like the rest.
+        l = iphoneL.process (l, iphone01, fs);
+        r = iphoneR.process (r, iphone01, fs);
 
         // --- CLIP limiter ---
         l = limiterL.process (l, clipDb, fs);
