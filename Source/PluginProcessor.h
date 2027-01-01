@@ -94,6 +94,7 @@ private:
     DrumConstants::TransientShaper shaperL, shaperR;
     DrumConstants::DriveStage driveL, driveR;
     DrumConstants::ClipLimiter limiterL, limiterR;
+    DrumConstants::IphoneStage iphoneL, iphoneR;
 
     void pushInterleaved (juce::AbstractFifo& fifo, float* fifoBuffer,
                           const float* left, const float* right, int numSamples);
