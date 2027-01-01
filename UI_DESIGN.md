@@ -25,7 +25,7 @@ IN/OUT/CLIP GR meters, single BYPASS top-right, brand bottom centre.
 |  [ATTACK]  [BODY]  [TAIL]   | SATURATION box | INPUT  | IN  |
 |   cyan      amber   magenta | SOFT MED HARD  | CLIP   | OUT |
 |  -10..+10   -10..+10 -10..+10| DRIVE  DRY/WET | OUTPUT | GR  |
-|                              |                |        |     |
+|                              |                | [iPHONE]|     |
 |                    CCK-DRUM (bottom centre, clickable)     |
 +--------------------------------------------------------------+
 ```
@@ -90,6 +90,7 @@ IN/OUT/CLIP GR meters, single BYPASS top-right, brand bottom centre.
 | INPUT | `inputGain` | Float | -60…+12 dB | 0 |
 | CLIP | `clip` | Float | -12…0 dB, step 0.1 | 0 |
 | OUTPUT | `outputGain` | Float | -60…+12 dB | 0 |
+| iPHONE | `iphone` | Float | 0…100 (%), step 1 | 0 |
 | WINDOW | `waveformWindow` | Choice | 0.5s / 1s / 2s / 5s | 1s (1) |
 | ZOOM | `waveZoom` | Choice | 0.25x / 0.5x / 1x / 2x / 5x / 10x | 2x (3) |
 | FREEZE | `freeze` | Bool | — | false |
@@ -114,19 +115,46 @@ numItems-1 — that was the CCK-Waveform v6 WINDOW/ZOOM bug.
   `attackGain = clamp(1 + a*(ratio-1), 0.05, 3)` for ratio > 1
   (onsets), `tailGain = clamp(1 + t*(1-ratio), 0.05, 3)` for
   ratio < 1 (tails), where a, t are the knob values / 10.
-  BODY = 250 Hz peaking EQ, ±6 dB, Q 1.0.
-- **DRIVE (Drum Buss)**: pre-gain into the shaper
-  `pre = dbToGain(drive * 24 dB)` — 0% = ×1 (almost clean),
-  100% = +24 dB (×15.8, pushed hard). Curves:
-  SOFT `tanh(u)`, MEDIUM `u/(1+|u|)` scaled ×2 then ×0.5
-  (soft clip, 0.5 at u=1), HARD `clamp(u, ±1)` + 0.5 × 120 Hz
-  low-pass of the clipped signal (bass boost).
-  Blend `u*(1-d) + shaped*d` (d = drive/100), then loudness
-  compensation: RMS followers (~30 ms) + makeup gain, smoothed
-  asymmetric (down ~1 ms, up ~50 ms), clamped to ×0.25…×4.
-  Measured (0.5-amplitude 100 Hz sine): drive 0 → output within
-  5% of dry; drive 100% → obvious distortion, peak < 1.0,
-  RMS within ±6 dB of the input.
+  **BODY (v1.1)**: not an EQ any more — the hit is split into
+  head / body / tail by an onset-triggered segment clock
+  (rising edge of ratio > 2.0, 200 ms refractory), and BODY
+  scales the body window (~15–120 ms after the hit) directly:
+  `+10 dB` up (3.2×) / `-20 dB` down (0.1×). A little 250 Hz
+  presence EQ (±3 dB) stays. Measured on a synthetic kick
+  (55 Hz sine, exp decay + click): BODY +10 → body RMS +10.0 dB,
+  BODY −10 → body RMS −16.7 dB (head untouched).
+- **DRIVE (Drum Buss, v1.1 — dirtier)**: pre-gain into the
+  shaper `pre = dbToGain(36 * drive^0.75 dB)` — 0% = ×1 (almost
+  clean), 100% = +36 dB (×63, pushed hard), and the curve is
+  steeper at the low end (25% already pushes ~+12.7 dB).
+  Blend is steeper too: `blend = 1-(1-d)^2` (25% drive is
+  already ~44% shaped). Curves (all asymmetric, +0.2·s², so
+  the spectrum grows 2nd harmonics and the sound gets fat):
+  SOFT `tanh(u)`, MEDIUM `u/(1+|u|)` (soft clip, 0.55 at u=1),
+  HARD `clamp(u, ±1)` + 0.5 × 120 Hz low-pass of the clipped
+  signal (bass boost). The shaped path has a ~15 Hz DC blocker
+  (the asymmetry creates DC). Then loudness compensation:
+  RMS followers (~30 ms) + makeup gain, smoothed asymmetric
+  (down ~1 ms, up ~50 ms), clamped to ×0.25…×4.
+  Measured (0.5-amplitude 1 kHz sine): drive 0 → output is the
+  dry signal; drive 25% Soft → 2nd+3rd harmonic energy 0.0032
+  (16× the v1.0 value of 0.0002); drive 100% → obvious
+  distortion, peak < 1.0, RMS within ±6 dB of the input.
+- **iPHONE psychoacoustic bass (new, 2027-01-01)**: iPhone
+  speakers cannot reproduce below ~150 Hz, so a kick's 55 Hz
+  fundamental is inaudible on a phone. The knob (green, bottom
+  right between the SATURATION box and the meters, below OUTPUT)
+  synthesises the 2nd (110 Hz) + 3rd (165 Hz) harmonics of the
+  <120 Hz low band and adds them in the ~150–800 Hz band, where
+  a phone speaker can reproduce them (missing-fundamental
+  effect). The harmonics come from the low band's own amplitude
+  (peak follower): `h2 = low² − peak²/2`, `h3 = 2·low³/peak² −
+  1.5·low` — for a sine the fundamental cancels exactly, so the
+  55 Hz fundamental is never boosted (a plain low EQ boost
+  would be useless on a phone). 0% = off (bit-identical).
+  Measured (55 Hz sine, 0.5 amplitude): iPHONE 100% leaves
+  55 Hz at 0.99×, while 110 Hz rises 10× and 165 Hz 34×.
+  Runs after DRY/WET, before the CLIP limiter.
 - **CLIP limiter**: ceiling = CLIP dB; instant attack (gain jumps
   to the target when reduction is needed), ~80 ms release.
   GR = 20·log10(current gain), shown on the GR meter.
